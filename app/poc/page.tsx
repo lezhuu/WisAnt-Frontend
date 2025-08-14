@@ -1,5 +1,6 @@
 'use client'
 import { addShanghaiH3, bindShanghaiHover, loadAndCenterShanghai, loadChina } from '@/app/lib/utils';
+import ChatWidget from '@/components/chat-widget';
 import maplibregl from 'maplibre-gl';
 import MapboxDraw from 'maplibre-gl-draw';
 import { useEffect, useRef } from 'react';
@@ -66,6 +67,7 @@ export default function ChinaMap() {
     return (
         <div className="relative h-screen w-screen overflow-hidden bg-[#06121c]">
             <div ref={mapRef} className="absolute inset-0" />
+            <ChatWidget handleZoomShanghai={handleZoomShanghai} />
             <div className="absolute right-4 top-4 z-10 flex gap-2">
                 <button
                     onClick={handleZoomShanghai}

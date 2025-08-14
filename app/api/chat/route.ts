@@ -67,7 +67,8 @@ export async function POST(req: Request): Promise<Response> {
         console.log(`[${requestId}] Validated request - text length: ${text.length} characters`);
         console.log(`[${requestId}] Connecting to backend at: http://localhost:8080/chat/stream`);
 
-        const backendUrl = 'http://localhost:8084/chat/stream';
+        const backendBase = (process.env.PY_BACKEND_URL || 'http://localhost:8084').replace(/\/$/, '');
+        const backendUrl = `${backendBase}/chat/stream`;
 
         // Backend connection with timeout and detailed error handling
         const controller = new AbortController();

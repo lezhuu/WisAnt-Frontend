@@ -1,49 +1,17 @@
 'use client'
 
+import { AIMessage, AIStep, Chunk, CustomToolEndMessage, ExecuteStepMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
 import { useEffect, useRef, useState } from 'react'
+import AIMessageChunk from '../../components/ai-message'
 
-
-
-interface UserMessage {
-    id: string
-    text: string
-    timestamp: Date
-}
-
-interface AIMessage {
-    id: string
-    text: string
-    timestamp: Date
-}
-
-interface StreamMessage {
-    content: string
-}
-
-interface CustomMessage {
-    event: "plan_step_start" | ""
-    input?: string
-}
-
-interface MessageChunk {
-    event: "messages",
-    message: StreamMessage
-    node: string
-}
-
-interface CustomChunk {
-    event: "custom",
-    content: string
-}
-
-type Chunk = MessageChunk | CustomChunk
 
 export default function ChatPage() {
     const [messages, setMessages] = useState<Message[]>([])
-    const [inputText, setInputText] = useState('')
+    const [inputText, setInputText] = useState('总结过去一年智能业务部餐饮行业的销量')
     const [isLoading, setIsLoading] = useState(false)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const abortControllerRef = useRef<AbortController | null>(null)
+    const currentAIStepRef = useRef<AIStep>("start_plan")
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -56,11 +24,11 @@ export default function ChatPage() {
     const sendMessage = async () => {
         if (!inputText.trim() || isLoading) return
 
-        const userMessage: Message = {
+        const userMessage: UserMessage = {
             id: Date.now().toString(),
             text: inputText.trim(),
-            isUser: true,
-            timestamp: new Date()
+            timestamp: new Date(),
+            isUser: true
         }
 
         setMessages(prev => [...prev, userMessage])
@@ -68,9 +36,13 @@ export default function ChatPage() {
         setIsLoading(true)
 
         // Create assistant message placeholder
-        const assistantMessage: Message = {
+        const assistantMessage: AIMessage = {
             id: (Date.now() + 1).toString(),
-            text: '',
+            content: [{
+                title: "正在理解问题生成计划",
+                state: "pending",
+                type: "title"
+            }],
             isUser: false,
             timestamp: new Date()
         }
@@ -107,18 +79,127 @@ export default function ChatPage() {
 
             const processChunk = (chunk_str: string) => {
                 try {
+                    // console.log(chunk_str)
                     const chunk: Chunk = JSON.parse(chunk_str.trim())
-                    console.log("Chunk:", chunk)
-                    if (chunk.event === "messages" && chunk.node == "agent") {
-                        setMessages(prev => prev.map(msg =>
-                            msg.id === assistantMessage.id
-                                ? { ...msg, text: msg.text + chunk.message.content }
-                                : msg
-                        ))
-                    }
-                    else if (chunk.event === "custom") {
-                        console.log("Custom chunk:", chunk)
-                    }
+                    setMessages(prev => {
+                        return prev.map(msg => {
+                            if (msg.id !== assistantMessage.id) return msg
+                            const aiMsg = msg as AIMessage
+                            const contentParts = [...aiMsg.content]
+                            if (chunk.event === "messages" && chunk.node == "agent") {
+
+
+                                const lastIndex = contentParts.length - 1
+
+                                if (lastIndex < 0) {
+                                    const newStreamPart = { type: "stream" as const, content: chunk.message.content }
+                                    return { ...aiMsg, content: [newStreamPart] }
+                                }
+
+                                const lastPart = contentParts[lastIndex]
+
+                                if (lastPart.type != "stream") {
+                                    const newStreamPart = { type: "stream" as const, content: chunk.message.content }
+                                    return { ...aiMsg, content: [...contentParts, newStreamPart] }
+                                }
+
+                                const updatedStreamPart = { ...lastPart, content: lastPart.content + chunk.message.content }
+                                const newContent = [...contentParts]
+                                newContent[lastIndex] = updatedStreamPart
+                                return { ...aiMsg, content: newContent }
+                            }
+
+
+                            // if (chunk.event === "custom" && chunk.message.event === "plan_step_end") {
+                            //     return {
+                            //         ...msg,
+                            //         content: chunk.message.plan.map(plan => {
+                            //             return {
+                            //                 title: plan,
+                            //                 state: "inqueue",
+                            //                 type: "title_text",
+                            //                 text: ""
+                            //             }
+                            //         }),
+                            //     }
+                            // }
+
+                            if (chunk.event === "custom") {
+                                const contentParts = [...aiMsg.content]
+                                if (chunk.message.event === "execute_step_start") {
+                                    return {
+                                        ...aiMsg,
+                                        content: [...contentParts, {
+                                            type: "title_text",
+                                            title: chunk.message.task,
+                                            state: "pending",
+                                            text: ""
+                                        }]
+                                    }
+                                }
+                                if (chunk.message.event === "execute_step_end") {
+                                    const titleTextPart = contentParts.find(part => part.type === "title_text" && part.title === (chunk.message as ExecuteStepMessage).task)
+                                    if (titleTextPart) {
+                                        (titleTextPart as TitleTextMessage).state = "done"
+                                    }
+                                    return {
+                                        ...aiMsg,
+                                        content: [...contentParts]
+                                    }
+                                }
+
+                                if (chunk.message.event === "tool_end") {
+                                    const toolEndMessage = chunk.message as CustomToolEndMessage
+                                    if (toolEndMessage.tool === "draw_smoothed_line_chart") {
+                                        const _chart = contentParts.find(part => part.type === "line_chart" && part.id === toolEndMessage.tool_call_id)
+                                        if (_chart) {
+                                            const chart = _chart as LineChartMessage
+                                            chart.state = "done"
+                                            chart.x = toolEndMessage.data.x
+                                            chart.y = toolEndMessage.data.y
+                                        }
+                                    }
+                                }
+
+
+
+                            }
+
+                            if (chunk.event === "start_tool_call") {
+                                const charts: LineChartMessage[] = []
+
+                                console.log(chunk)
+                                chunk.message.tool_call_chunks.forEach(({ name, id }) => {
+                                    if (name === "draw_smoothed_line_chart") {
+                                        charts.push({
+                                            id,
+                                            type: "line_chart",
+                                            x: [],
+                                            y: [],
+                                            state: "pending"
+                                        })
+                                    }
+                                })
+                                return {
+                                    ...aiMsg,
+                                    content: [...contentParts, ...charts]
+                                }
+                            }
+
+                            // if (chunk.event === "updates") {
+                            //     const chart = contentParts.find(part => part.type === "line_chart" && part.id === chunk.tool_call_id)
+                            //     if (chart) {
+                            //         (chart as LineChartMessage).state = "done"
+                            //     }
+                            // }
+
+
+
+
+
+                            return msg
+                        })
+                    })
                 } catch (error) {
                     console.error("Error parsing chunk:", error, chunk_str)
                 }
@@ -219,7 +300,7 @@ export default function ChatPage() {
                                 : 'bg-white border border-gray-200 text-gray-900'
                                 }`}
                         >
-                            <p className="whitespace-pre-wrap">{message.text}</p>
+                            {message.isUser ? <p className="whitespace-pre-wrap">{message.text}</p> : <AIMessageChunk handleZoomShanghai={() => Promise.resolve()} message={message} />}
                             <p className={`text-xs mt-1 ${message.isUser ? 'text-blue-100' : 'text-gray-500'
                                 }`}>
                                 {message.timestamp.toLocaleTimeString()}
