@@ -1,18 +1,22 @@
 'use client'
 
-import { AIMessage, AIStep, Chunk, CustomToolEndMessage, ExecuteStepMessage, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
+import { AIMessage, AIStep, Chunk, CustomToolEndMessage, DrawHeatMapData, ExecuteStepMessage, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
+import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AIMessageChunk from './ai-message'
 
 
 export interface ChatWidgetProps {
     handleZoomShanghai: () => Promise<void>
+    drawHeatMap: (data: DrawHeatMapData[]) => Promise<void>
+    onDocked?: () => void
 }
 
-export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
+export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }: ChatWidgetProps) {
     const [messages, setMessages] = useState<Message[]>([])
     const [inputText, setInputText] = useState('总结过去一年智能业务部餐饮行业的销量')
     const [isLoading, setIsLoading] = useState(false)
+    const [isDocked, setIsDocked] = useState(false)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const abortControllerRef = useRef<AbortController | null>(null)
     const currentAIStepRef = useRef<AIStep>('start_plan')
@@ -27,6 +31,25 @@ export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
 
     const sendMessage = async () => {
         if (!inputText.trim() || isLoading) return
+
+        // 首次发送时，将居中的对话框通过 View Transitions 平滑移动到右侧停靠
+        if (!isDocked) {
+            try {
+                const anyDoc = document as any
+                if (typeof anyDoc?.startViewTransition === 'function') {
+                    anyDoc.startViewTransition(() => {
+                        setIsDocked(true)
+                        onDocked?.()
+                    })
+                } else {
+                    setIsDocked(true)
+                    onDocked?.()
+                }
+            } catch (_) {
+                setIsDocked(true)
+                onDocked?.()
+            }
+        }
 
         const userMessage: UserMessage = {
             id: Date.now().toString(),
@@ -43,7 +66,7 @@ export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
             id: (Date.now() + 1).toString(),
             content: [
                 {
-                    title: '正在理解问题生成计划',
+                    title: '正在生成计划',
                     state: 'pending',
                     type: 'title',
                 },
@@ -146,6 +169,9 @@ export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
                                             chart.state = 'done'
                                             chart.x = toolEndMessage.data.x
                                             chart.y = toolEndMessage.data.y
+                                            chart.x_label = toolEndMessage.data.x_label
+                                            chart.y_label = toolEndMessage.data.y_label
+
                                         }
                                     }
                                     if (toolEndMessage.tool === 'draw_detail_heatmap') {
@@ -170,6 +196,8 @@ export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
                                             type: 'line_chart',
                                             x: [],
                                             y: [],
+                                            x_label: "",
+                                            y_label: "",
                                             state: 'pending',
                                         })
                                     }
@@ -246,70 +274,115 @@ export default function ChatWidget({ handleZoomShanghai }: ChatWidgetProps) {
         }
     }
 
+    const wrapperPositionClass = isDocked
+        ? 'fixed right-4 top-4 w-[30vw] h-[95vh]'
+        : 'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[60vw] max-w-[980px] min-w-[720px] h-[38vh] min-h-[260px]'
+    const wrapperSkinClass = isDocked
+        ? 'border-white/10 bg-[#0b1a24]/80 backdrop-blur'
+        : ''
+
     return (
-        <div className="fixed right-4 top-4 z-20 w-[420px] h-[95vh] rounded-2xl border border-white/10 bg-[#0b1a24]/80 backdrop-blur shadow-xl flex flex-col overflow-hidden text-white/90">
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
-                {messages.length === 0 && (
-                    <div className="text-center text-white/60 mt-12">
-                        <div className="text-5xl mb-3">💬</div>
-                        <p className="text-sm">开始输入以发起对话</p>
+        <div className={`${wrapperPositionClass} ${wrapperSkinClass} z-20 rounded-2xl shadow-xl flex flex-col overflow-hidden text-white/90 [view-transition-name:chat-panel]`}>
+            {isDocked ? (
+                <>
+                    <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
+                        {messages.length === 0 && (
+                            <div className="text-center text-white/60 mt-12">
+                                <div className="text-5xl mb-3">💬</div>
+                                <p className="text-sm">开始输入以发起对话</p>
+                            </div>
+                        )}
+
+                        {messages.map((message) => (
+                            message.isUser ? (
+                                <div key={message.id} className="flex justify-end items-start gap-2">
+                                    <div className={`max-w-[95%] px-3 py-2 rounded-lg bg-blue-500 text-white`}>
+                                        <p className="whitespace-pre-wrap text-sm">{message.text}</p>
+                                        <p className={`text-[10px] mt-1 text-blue-100`}>
+                                            {message.timestamp.toLocaleTimeString()}
+                                        </p>
+                                    </div>
+                                    <img src="/images/logo.png" alt="logo" className="h-6 w-6 rounded-full shadow" />
+                                </div>
+                            ) : (
+                                <div key={message.id} className="flex justify-start">
+                                    <div className={`max-w-[95%] px-3 py-2 rounded-lg bg-white/5 text-white`}>
+                                        <AIMessageChunk message={message} handleZoomShanghai={handleZoomShanghai} drawHeatMap={drawHeatMap} />
+                                        <p className={`text-[10px] mt-1 text-white/50`}>
+                                            {message.timestamp.toLocaleTimeString()}
+                                        </p>
+                                    </div>
+                                </div>
+                            )
+                        ))}
+                        <div ref={messagesEndRef} />
                     </div>
-                )}
 
-                {messages.map((message) => (
-                    message.isUser ? (
-                        <div key={message.id} className="flex justify-end items-start gap-2">
-                            <div className={`max-w-[95%] px-3 py-2 rounded-lg bg-blue-500 text-white`}>
-                                <p className="whitespace-pre-wrap text-sm">{message.text}</p>
-                                <p className={`text-[10px] mt-1 text-blue-100`}>
-                                    {message.timestamp.toLocaleTimeString()}
-                                </p>
-                            </div>
-                            <img src="/logo.png" alt="logo" className="h-6 w-6 rounded-full shadow" />
+                    <div className="p-3">
+                        <div className="flex gap-2 items-end relative">
+                            <textarea
+                                value={inputText}
+                                onChange={(e) => setInputText(e.target.value)}
+                                onKeyPress={handleKeyPress}
+                                placeholder="输入并按 Enter 发送，Shift+Enter 换行"
+                                className="w-full px-4 py-2 border border-white/20  text-white/90 placeholder:text-white/40 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                                rows={4}
+                                disabled={isLoading}
+                            />
+                            {isLoading ? (
+                                <button
+                                    onClick={stopGeneration}
+                                    disabled={isLoading || !inputText.trim()}
+                                    className="absolute right-3 bottom-3 h-5 w-5 p-1 rounded-full bg-sky-500 hover:bg-sky-400 text-foreground flex items-center justify-center disabled:opacity-50"
+                                    aria-label="发送"
+                                >
+                                    <Square />
+                                </button>
+                            ) : (
+                                <button
+                                    onClick={sendMessage}
+                                    disabled={isLoading || !inputText.trim()}
+                                    className="absolute right-3 bottom-3 h-5 w-5 p-1 rounded-full bg-sky-500 hover:bg-sky-400 text-foreground flex items-center justify-center disabled:opacity-50"
+                                    aria-label="发送"
+                                >
+                                    <ArrowUp />
+                                </button>
+                            )}
                         </div>
-                    ) : (
-                        <div key={message.id} className="flex justify-start">
-                            <div className={`max-w-[95%] px-3 py-2 rounded-lg bg-white/5 text-white`}>
-                                <AIMessageChunk message={message} handleZoomShanghai={handleZoomShanghai} />
-                                <p className={`text-[10px] mt-1 text-white/50`}>
-                                    {message.timestamp.toLocaleTimeString()}
-                                </p>
-                            </div>
+                    </div>
+                </>
+            ) : (
+                <div className="flex-1 px-8 flex flex-col items-center justify-center gap-16">
+                    <div className="text-center  text-2xl font-semibold tracking-wide">
+                        您好，有什么可以帮到您?
+                    </div>
+                    <div className="w-[45vw]">
+                        <div className="relative rounded-2xl border border-white/30 bg-white/5 backdrop-blur p-4 pr-14">
+                            <textarea
+                                value={inputText}
+                                onChange={(e) => setInputText(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        sendMessage()
+                                    }
+                                }}
+                                placeholder="请输入您的问题..."
+                                className="w-full h-[15vh] bg-transparent resize-none outline-none text-white/90 placeholder:text-white/60 text-base"
+                                disabled={isLoading}
+                            />
+                            <button
+                                onClick={sendMessage}
+                                disabled={isLoading || !inputText.trim()}
+                                className="absolute right-3 bottom-3 h-5 w-5 p-1 rounded-full bg-sky-500 hover:bg-sky-400 text-foreground flex items-center justify-center disabled:opacity-50"
+                                aria-label="发送"
+                            >
+                                <ArrowUp />
+                            </button>
                         </div>
-                    )
-                ))}
-                <div ref={messagesEndRef} />
-            </div>
-
-            <div className="border-t border-white/10 bg-white/5 p-3">
-                <div className="flex gap-2 items-end">
-                    <textarea
-                        value={inputText}
-                        onChange={(e) => setInputText(e.target.value)}
-                        onKeyPress={handleKeyPress}
-                        placeholder="输入并按 Enter 发送，Shift+Enter 换行"
-                        className="w-full px-3 py-2 border border-white/20 bg-white/5 text-white/90 placeholder:text-white/40 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-                        rows={2}
-                        disabled={isLoading}
-                    />
-                    {isLoading ? (
-                        <button
-                            onClick={stopGeneration}
-                            className="shrink-0 px-3 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 text-sm"
-                        >
-                            停止
-                        </button>
-                    ) : (
-                        <button
-                            onClick={sendMessage}
-                            disabled={!inputText.trim()}
-                            className="shrink-0 px-3 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-                        >
-                            发送
-                        </button>
-                    )}
+                    </div>
                 </div>
-            </div>
+            )}
         </div>
     )
 }

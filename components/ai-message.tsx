@@ -1,4 +1,5 @@
-import { AIMessage } from "@/app/lib/types"
+import { AIMessage, DrawHeatMapData } from "@/app/lib/types"
+import { CheckCircle2, Loader2 } from "lucide-react"
 import { useEffect } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -7,9 +8,10 @@ import LineChart from "./line-chart"
 interface AIMessageProps {
     message: AIMessage
     handleZoomShanghai: () => Promise<void>
+    drawHeatMap: (data: DrawHeatMapData[]) => Promise<void>
 }
 
-export default function AIMessageChunk({ message, handleZoomShanghai }: AIMessageProps) {
+export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMap }: AIMessageProps) {
     return <div className="w-full  rounded-2xl  md:p-3">
         <div className="space-y-4">
             {message.content.map((part, index) => {
@@ -45,12 +47,22 @@ export default function AIMessageChunk({ message, handleZoomShanghai }: AIMessag
                     )
                 }
                 if (part.type === "title_text") {
+                    const isDone = part.state === 'done'
                     return (
-                        <div key={index} className="flex items-start gap-3 rounded-xl border border-white/10 bg-black/10 p-3">
-                            <span className={`inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium ring-1 ${part.state === 'done' ? 'bg-emerald-500/10 text-emerald-400 ring-emerald-500/30' : 'bg-amber-500/10 text-amber-400 ring-amber-500/30'}`}>
-                                {part.state}
-                            </span>
-                            <div className={`pt-0.5 ${part.state === 'pending' ? 'shiny-text' : 'text-background/95'}`}>{part.title}</div>
+                        <div
+                            key={index}
+                            className="group relative flex items-start gap-3 rounded-xl  p-3 "
+                        >
+                            <div className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ring-1 ${isDone ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-amber-500/10 ring-amber-500/30'}`}>
+                                {isDone ? (
+                                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                ) : (
+                                    <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />
+                                )}
+                            </div>
+                            <div className={`flex-1 leading-6 ${isDone ? 'text-background/95' : 'shiny-text'}`}>{part.title}</div>
+                            <div aria-hidden className="pointer-events-none absolute inset-0 -z-10  [box-shadow:inset_0_0_0_1px_rgba(44,198,255,0.15)]" />
+                            <div aria-hidden className="absolute left-0 top-0 h-full w-[2px] rounded-l-xl bg-sky-400/60" />
                         </div>
                     )
                 }
@@ -73,7 +85,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai }: AIMessag
                 if (part.type === "heat_map" && part.state === "done") {
                     return (
                         <div key={index}>
-                            <HeatMapSqlFetcher sql={part.data?.sql} />
+                            <HeatMapSqlFetcher sql={part.data?.sql} drawHeatMap={drawHeatMap} />
                         </div>
                     )
                 }
@@ -82,7 +94,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai }: AIMessag
     </div>
 }
 
-function HeatMapSqlFetcher({ sql }: { sql?: string }) {
+function HeatMapSqlFetcher({ sql, drawHeatMap }: { sql?: string, drawHeatMap: (data: DrawHeatMapData[]) => Promise<void> }) {
     useEffect(() => {
         if (!sql || typeof sql !== "string" || sql.trim().length === 0) return
 
@@ -96,7 +108,7 @@ function HeatMapSqlFetcher({ sql }: { sql?: string }) {
                     })
                     const data = await res.json().catch(() => ({}))
                     if (!aborted) {
-                        console.log('postsql result:', data)
+                        drawHeatMap(data)
                     }
                 } catch (e) {
                     if (!aborted) {
