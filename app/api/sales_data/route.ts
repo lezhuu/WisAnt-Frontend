@@ -3,7 +3,7 @@ export async function POST(req: Request): Promise<Response> {
     const startTime = Date.now();
 
     try {
-        console.log(`[${requestId}] Starting postsql request at ${new Date().toISOString()}`);
+        console.log(`[${requestId}] Starting sales_data request at ${new Date().toISOString()}`);
 
         // Parse request body
         let requestBody: unknown;
@@ -22,13 +22,13 @@ export async function POST(req: Request): Promise<Response> {
             });
         }
 
-        const { sql } = (requestBody ?? {}) as { sql?: string };
+        const { heatmap_data_id } = (requestBody ?? {}) as { heatmap_data_id?: string };
 
-        if (!sql || typeof sql !== 'string' || sql.trim().length === 0) {
+        if (!heatmap_data_id) {
             console.warn(`[${requestId}] Missing or invalid sql parameter`);
             return new Response(JSON.stringify({
-                error: 'Missing required parameter: sql',
-                details: 'Request body must contain a non-empty "sql" string field',
+                error: 'Missing required parameter: heatmap_data_id',
+                details: 'Request body must contain a non-empty "heatmap_data_id" string field',
                 requestId,
                 timestamp: new Date().toISOString()
             }), {
@@ -38,7 +38,7 @@ export async function POST(req: Request): Promise<Response> {
         }
 
         const backendBase = (process.env.PY_BACKEND_URL || 'http://localhost:8084').replace(/\/$/, '');
-        const backendUrl = `${backendBase}/postsql`;
+        const backendUrl = `${backendBase}/get_sales_data`;
 
         console.log(`[${requestId}] Forwarding to backend: ${backendUrl}`);
 
@@ -53,7 +53,7 @@ export async function POST(req: Request): Promise<Response> {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json'
                 },
-                body: JSON.stringify({ sql }),
+                body: JSON.stringify({ heatmap_data_id }),
                 signal: controller.signal,
                 cache: 'no-store'
             });
@@ -110,7 +110,7 @@ export async function POST(req: Request): Promise<Response> {
         }
 
         const responseTime = Date.now() - startTime;
-        console.log(`[${requestId}] postsql completed in ${responseTime}ms`);
+        console.log(`[${requestId}] sales_data completed in ${responseTime}ms`);
 
         return new Response(JSON.stringify(payload), {
             status: 200,

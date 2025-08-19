@@ -107,9 +107,7 @@ export interface DrawHeatMapData {
     industry: string
     age_rank: "<20" | "20-40" | ">=40"
     gender: "M" | "F"
-    year: number
-    month: number
-    week: number
+    year_month: string
     sales_amount: number
     trade_count: number
     customer_count: number

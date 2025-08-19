@@ -1,11 +1,11 @@
 'use client'
 import { bindShanghaiHover, drawHeatMapOneRow, fitChinaToLeftArea, fitShanghaiToLeftArea, loadAndCenterShanghai, loadChina } from '@/app/lib/utils';
 import ChatWidget from '@/components/chat-widget';
+import Timeline from '@/components/timeline';
 import {
     HoverCard,
     HoverCardContent
 } from "@/components/ui/hover-card";
-import { cn } from '@/lib/utils';
 import maplibregl from 'maplibre-gl';
 import MapboxDraw from 'maplibre-gl-draw';
 import { useEffect, useRef, useState } from 'react';
@@ -28,7 +28,7 @@ export default function ChinaMap() {
         h3?: string;
     } | null>(null);
     const hoveredIdRef = useRef<string | number | null>(null);
-    const [timeline, setTimeline] = useState<{ year: number; month: number; rows: DrawHeatMapData[] }[]>([]);
+    const [timeline, setTimeline] = useState<{ year_month: string; rows: DrawHeatMapData[] }[]>([]);
     const [activeIndex, setActiveIndex] = useState<number>(-1);
     const [isChatDocked, setIsChatDocked] = useState<boolean>(false);
     const [heatRange, setHeatRange] = useState<{ min: number; max: number } | null>(null);
@@ -51,8 +51,8 @@ export default function ChinaMap() {
         const map = new maplibregl.Map({
             container: mapRef.current!,
             style: darkBlankStyle,
-            center: [104.0, 35.0],
-            zoom: 3.5,
+            center: [104.0, 32.0],
+            zoom: 3.0,
         });
         mapInstRef.current = map;
 
@@ -134,25 +134,42 @@ export default function ChinaMap() {
         await handleZoomShanghai();
 
         // 1) 按 (year, month) 分组并按时间排序
-        const groupMap = new Map<string, { year: number; month: number; rows: DrawHeatMapData[] }>();
+        const groupMap = new Map<string, { year_month: string; rows: DrawHeatMapData[] }>();
         for (const row of data) {
-            if (typeof row?.year !== 'number' || typeof row?.month !== 'number') continue;
-            const key = `${row.year}-${row.month}`;
-            const g = groupMap.get(key) || { year: row.year, month: row.month, rows: [] };
+            if (typeof row?.year_month !== 'string') continue;
+            const key = row.year_month;
+            const g = groupMap.get(key) || { year_month: row.year_month, rows: [] };
             g.rows.push(row);
             groupMap.set(key, g);
         }
-        const groups = Array.from(groupMap.values()).sort((a, b) => a.year === b.year ? a.month - b.month : a.year - b.year);
+        const groups = Array.from(groupMap.values()).sort((a, b) => a.year_month.localeCompare(b.year_month));
         if (groups.length === 0) return;
 
         setTimeline(groups);
         const lastIndex = groups.length - 1;
         setActiveIndex(lastIndex);
         const last = groups[lastIndex];
-        const range = drawHeatMapOneRow(last.rows, last.year, last.month, mapInstRef.current, { padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
+        const [year, month] = last.year_month.split('-').map(Number);
+        const range = drawHeatMapOneRow(last.rows, year, month, mapInstRef.current, { padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
         if (range) setHeatRange({ min: range.minValue, max: range.maxValue });
         // 确保 hover 可用（如果首次绑定时尚未有图层，这里再次确保）
         ensureHeatmapHoverBound(mapInstRef.current);
+    }
+
+    const handleTimelineChange = (idx: number): void => {
+        setActiveIndex(idx);
+        const g = timeline[idx];
+        if (g && mapInstRef.current) {
+            const [year, month] = g.year_month.split('-').map(Number);
+            const r = drawHeatMapOneRow(
+                g.rows,
+                year,
+                month,
+                mapInstRef.current,
+                { animate: true, durationMs: 700, padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined }
+            );
+            if (r) setHeatRange({ min: r.minValue, max: r.maxValue });
+        }
     }
 
     return (
@@ -176,72 +193,11 @@ export default function ChinaMap() {
             />
             {timeline.length > 0 && (
                 <div className="absolute bottom-6 left-[7vw] z-10">
-                    <div className="flex items-center gap-2">
-                        <button
-                            onClick={() => {
-                                if (activeIndex <= 0) return;
-                                const idx = activeIndex - 1;
-                                setActiveIndex(idx);
-                                const g = timeline[idx];
-                                if (mapInstRef.current) {
-                                    const r = drawHeatMapOneRow(g.rows, g.year, g.month, mapInstRef.current, { animate: true, durationMs: 700, padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
-                                    if (r) setHeatRange({ min: r.minValue, max: r.maxValue });
-                                }
-                            }}
-                            className="rounded-md   px-2 py-1 text-xs "
-                        >
-                            <img src="/images/switch-left.png" alt="prev" className="h-4 w-4" />
-                        </button>
-                        <div className="w-[50vw] overflow-x-auto">
-                            <div className="flex items-center rounded-md w-full relative justify-between">
-                                <div className="absolute left-0 top-1/2 -translate-y-1/2 w-full h-3 bg-white/10 rounded-md -z-10 "></div>
-                                <div
-                                    className="absolute left-0 top-1/2 -translate-y-1/2 h-3 bg-sky-500/35 rounded-md -z-10 transition-all duration-300"
-                                    style={{ width: `${(timeline.length > 1 && activeIndex >= 0) ? (activeIndex / (timeline.length - 1)) * 100 : 0}%` }}
-                                />
-
-                                {timeline.map((g, idx) => (
-                                    <button
-                                        key={`${g.year}-${g.month}-${idx}`}
-                                        onClick={() => {
-                                            setActiveIndex(idx);
-                                            if (mapInstRef.current) {
-                                                const r = drawHeatMapOneRow(g.rows, g.year, g.month, mapInstRef.current, { animate: true, durationMs: 700, padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
-                                                if (r) setHeatRange({ min: r.minValue, max: r.maxValue });
-                                            }
-                                        }}
-                                        className={`flex flex-col items-center gap-1 group h-5 w-5 justify-center`}
-                                        title={`${g.year}-${String(g.month).padStart(2, '0')}`}
-                                    >
-                                        <span
-                                            className={cn(
-                                                `h-2 w-2 rounded-full transition-all duration-300`,
-                                                idx === activeIndex ? 'bg-white h-4 w-4 border-sky-300 border-1' : 'bg-white/40 group-hover:bg-white/70'
-                                            )}
-                                        />
-                                        {/* <span className={`text-[10px] ${idx === activeIndex ? 'text-amber-200' : 'text-white/60'}`}>
-                                            {g.year}.{String(g.month).padStart(2, '0')}
-                                        </span> */}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        <button
-                            onClick={() => {
-                                if (activeIndex >= timeline.length - 1) return;
-                                const idx = activeIndex + 1;
-                                setActiveIndex(idx);
-                                const g = timeline[idx];
-                                if (mapInstRef.current) {
-                                    const r = drawHeatMapOneRow(g.rows, g.year, g.month, mapInstRef.current, { animate: true, durationMs: 700, padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
-                                    if (r) setHeatRange({ min: r.minValue, max: r.maxValue });
-                                }
-                            }}
-                            className="rounded-md  px-2 py-1 text-xs "
-                        >
-                            <img src="/images/switch-right.png" alt="next" className="h-4 w-4" />
-                        </button>
-                    </div>
+                    <Timeline
+                        items={timeline.map(({ year_month }) => ({ year_month }))}
+                        activeIndex={activeIndex}
+                        onChange={handleTimelineChange}
+                    />
                 </div>
             )}
 

@@ -1,26 +1,28 @@
 'use client'
-import { cellsToMultiPolygon, polygonToCells } from 'h3-js'
+import { cellsToMultiPolygon, cellToLatLng, polygonToCells } from 'h3-js'
 import maplibregl from 'maplibre-gl'
 import { DrawHeatMapData } from './types'
 
 export async function loadChina(map: maplibregl.Map): Promise<void> {
     // 世界陆地
     if (!map.getSource('world-land')) {
-        const worldLand = await fetch('https://geojson.xyz/naturalearth-3.3.0/ne_50m_land.geojson').then(r => r.json())
+        const worldLand = await fetch('/geo-data/ne_50m_land.geojson').then(r => r.json())
         map.addSource('world-land', { type: 'geojson', data: worldLand })
-        map.addLayer({ id: 'world-land-fill', type: 'fill', source: 'world-land', paint: { 'fill-color': '#0a2030', 'fill-opacity': 0.7 } })
+        map.addLayer({ id: 'world-land-fill', type: 'fill', source: 'world-land', paint: { 'fill-color': '#0a2030', 'fill-opacity': 0.99 } })
     }
 
     // 中国边界
+    let chinaData: any = null
     if (!map.getSource('china')) {
-        const china = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json').then(r => r.json())
+        const china = await fetch('/geo-data/100000_full.json').then(r => r.json())
+        chinaData = china
         map.addSource('china', { type: 'geojson', data: china })
         map.addLayer({ id: 'china-fill', type: 'fill', source: 'china', paint: { 'fill-color': '#0b2b46', 'fill-opacity': 0.6 } })
         map.addLayer({ id: 'china-province-border', type: 'line', source: 'china', paint: { 'line-color': '#1f9bd2', 'line-width': 0.8, 'line-opacity': 0.7 } })
     }
 
     if (!map.getSource('china-national')) {
-        const chinaNational = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/100000.json').then(r => r.json())
+        const chinaNational = await fetch('/geo-data/100000.json').then(r => r.json())
         map.addSource('china-national', { type: 'geojson', data: chinaNational })
         map.addLayer({ id: 'china-outer-glow', type: 'line', source: 'china-national', paint: { 'line-color': '#6bdcff', 'line-width': 14, 'line-opacity': 0.12, 'line-blur': 6 } })
         map.addLayer({ id: 'china-mid-glow', type: 'line', source: 'china-national', paint: { 'line-color': '#6bdcff', 'line-width': 9, 'line-opacity': 0.18, 'line-blur': 4 } })
@@ -28,10 +30,32 @@ export async function loadChina(map: maplibregl.Map): Promise<void> {
         map.addLayer({ id: 'china-shadow', type: 'line', source: 'china-national', paint: { 'line-color': '#001623', 'line-width': 6, 'line-opacity': 0.35, 'line-blur': 2, 'line-translate': [2, 2] } })
         map.addLayer({ id: 'china-border', type: 'line', source: 'china-national', paint: { 'line-color': '#8fe3ff', 'line-width': 1.6 } })
     }
+
+    // 居中到中国范围
+    try {
+        let data: any = chinaData
+        if (!data) {
+            const chinaSrc = map.getSource('china') as maplibregl.GeoJSONSource | undefined
+            if (chinaSrc && (chinaSrc as any)._data) data = (chinaSrc as any)._data
+        }
+        if (data) {
+            const bounds = new maplibregl.LngLatBounds()
+            const extend = (coords: any): void => {
+                if (typeof coords?.[0] === 'number') bounds.extend(coords as [number, number])
+                else if (Array.isArray(coords)) coords.forEach(extend)
+            }
+            if (data.type === 'FeatureCollection') data.features.forEach((f: any) => extend(f.geometry.coordinates))
+            else if (data.type === 'Feature') extend(data.geometry.coordinates)
+            else extend(data.coordinates)
+            if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 40 })
+        }
+    } catch {
+        // no-op
+    }
 }
 
 export async function loadAndCenterShanghai(map: maplibregl.Map): Promise<void> {
-    const res = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/310000_full.json')
+    const res = await fetch('/geo-data/310000_full.json')
     const shanghai = await res.json()
     if (!map.getSource('shanghai')) {
         map.addSource('shanghai', { type: 'geojson', data: shanghai, promoteId: 'adcode' })
@@ -164,7 +188,7 @@ export async function fitShanghaiToLeftArea(
         if (src && (src as any)._data) {
             shanghai = (src as any)._data;
         } else {
-            const res = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/310000_full.json');
+            const res = await fetch('/geo-data/310000_full.json');
             shanghai = await res.json();
         }
 
@@ -230,6 +254,100 @@ export function bindShanghaiHover(
     })
 }
 
+/**
+ * 在给定 H3 单元中心位置绘制经过该点的纬线与经线。
+ * 线段范围限定为当前视窗的左右/上下边界，避免整幅世界线段带来的视觉干扰。
+ */
+export function drawLatLonLinesAtH3Center(
+    map: maplibregl.Map,
+    h3Index: string,
+    options?: { color?: string; width?: number; dash?: number[] }
+): void {
+    try {
+        const [lat, lng] = cellToLatLng(h3Index)
+        const bounds = map.getBounds()
+        let west = bounds.getWest()
+        let east = bounds.getEast()
+        const south = bounds.getSouth()
+        const north = bounds.getNorth()
+
+        // 调整东西边界，使得中心经度在 [west, east] 区间内，处理世界复制/经度换算
+        const normalizeLonWindow = (w: number, e: number, lon: number): { w: number; e: number } => {
+            let ww = w
+            let ee = e
+            while (lon < ww) { ww -= 360; ee -= 360 }
+            while (lon > ee) { ww += 360; ee += 360 }
+            return { w: ww, e: ee }
+        }
+        const adj = normalizeLonWindow(west, east, lng)
+        west = adj.w
+        east = adj.e
+
+        const sourceId = 'h3-center-latlon'
+        const src = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
+        const existing = (src && (src as any)._data) ? (src as any)._data : { type: 'FeatureCollection', features: [] }
+        const features: any[] = Array.isArray(existing.features) ? [...existing.features] : []
+
+        // 构造唯一键，避免重复添加
+        const toKey = (kind: 'parallel' | 'meridian', centerLat: number, centerLng: number): string => {
+            return `${kind}:${centerLat.toFixed(12)},${centerLng.toFixed(12)}`
+        }
+        const existKeys = new Set<string>()
+        for (const f of features) {
+            const kind = f?.properties?.kind
+            const cLat = f?.properties?.centerLat
+            const cLng = f?.properties?.centerLng
+            if ((kind === 'parallel' || kind === 'meridian') && typeof cLat === 'number' && typeof cLng === 'number') {
+                existKeys.add(toKey(kind, cLat, cLng))
+            }
+        }
+
+        const newParallel = {
+            type: 'Feature',
+            properties: { kind: 'parallel', lat, centerLat: lat, centerLng: lng },
+            geometry: { type: 'LineString', coordinates: [[west, lat], [lng, lat], [east, lat]] }
+        }
+        const newMeridian = {
+            type: 'Feature',
+            properties: { kind: 'meridian', lng, centerLat: lat, centerLng: lng },
+            geometry: { type: 'LineString', coordinates: [[lng, south], [lng, lat], [lng, north]] }
+        }
+
+        if (!existKeys.has(toKey('parallel', lat, lng))) features.push(newParallel)
+        if (!existKeys.has(toKey('meridian', lat, lng))) features.push(newMeridian)
+
+        const collection = { type: 'FeatureCollection', features } as any
+        if (src) (src as maplibregl.GeoJSONSource).setData(collection)
+        else map.addSource(sourceId, { type: 'geojson', data: collection })
+
+        const layerId = 'h3-center-latlon-line'
+        const color = options?.color ?? '#00f3ff'
+        const width = options?.width ?? 2
+        const dash = options?.dash
+        if (!map.getLayer(layerId)) {
+            map.addLayer({
+                id: layerId,
+                type: 'line',
+                source: sourceId,
+                layout: { 'line-cap': 'round', 'line-join': 'round' } as any,
+                paint: {
+                    'line-color': color,
+                    'line-width': width,
+                    'line-opacity': 0.9,
+                    ...(dash ? { 'line-dasharray': dash } : {})
+                } as any
+            }, (map.getLayer('shanghai-border') ? 'shanghai-border' : undefined) as any)
+        } else {
+            map.setPaintProperty(layerId, 'line-color', color as any)
+            map.setPaintProperty(layerId, 'line-width', width as any)
+            map.setPaintProperty(layerId, 'line-opacity', 0.9 as any)
+            if (dash) map.setPaintProperty(layerId, 'line-dasharray', dash as any)
+        }
+    } catch {
+        // no-op
+    }
+}
+
 export async function addShanghaiH3(
     map: maplibregl.Map,
     resolution = 10,
@@ -241,8 +359,10 @@ export async function addShanghaiH3(
     if (src && (src as any)._data) {
         shanghai = (src as any)._data
     } else {
-        shanghai = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/310000_full.json').then(r => r.json())
+        shanghai = await fetch('/geo-data/310000_full.json').then(r => r.json())
     }
+
+
 
     // 生成 H3 cell 集合（输入需要经纬度为 [lat,lng]）
     const polygonsLatLng: any[] = []
@@ -271,6 +391,7 @@ export async function addShanghaiH3(
             geometry: { type: 'Polygon', coordinates: [poly] },
         })
     })
+
 
     const sourceId = `shanghai-h3-${resolution}`
     if (map.getSource(sourceId)) {
@@ -334,6 +455,23 @@ export function drawHeatMapOneRow(
             geometry: { type: 'Polygon', coordinates: [poly] },
         });
     });
+
+
+
+    // const s = "603698088959279103";
+    // const n = BigInt(s);
+    // const mask32 = BigInt("0xffffffff");
+    // const lower = Number(n & mask32);
+    // const upper = Number((n >> BigInt(32)) & mask32);
+    // console.log(JSON.stringify({ lower, upper }))
+    // const h3Hex = decimalToH3Hex('603698088959279103')
+    // const [lat, lng] = cellToLatLng([lower, upper])
+    // const h3 = latLngToCell(lat, lng, 6)
+    // const splitH3 = splitLongToH3Index(lower, upper)
+    // drawLatLonLinesAtH3Center(map, "863098207ffffff", { dash: [2, 2] })
+    // console.log(h3, lat, lng, lower, upper, splitH3)
+
+
     if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return null;
     if (minValue === maxValue) {
         minValue = 0;
@@ -363,6 +501,7 @@ export function drawHeatMapOneRow(
         maxValue, '#C00000'
     ] as any
 
+
     // 确保图层存在
     if (!map.getLayer(layerId)) {
         map.addLayer({
@@ -373,6 +512,8 @@ export function drawHeatMapOneRow(
                 'fill-color': fillColorExpr,
                 'fill-opacity': 0,
                 'fill-outline-color': '#2be2ff',
+                'fill-color-transition': { duration, delay: 0 },
+                'fill-opacity-transition': { duration, delay: 0 }
 
             } as any
         })
@@ -386,18 +527,7 @@ export function drawHeatMapOneRow(
         if (map.getLayer('shanghai-border')) map.moveLayer(layerId)
     } catch { /* no-op */ }
 
-    // 动画过渡（单层淡入）
-    if (duration > 0) {
-        console.log(duration)
-        map.setPaintProperty(layerId, 'fill-opacity-transition', { duration, delay: 0 } as any)
-        map.setPaintProperty(layerId, 'fill-opacity', 0 as any)
-        requestAnimationFrame(() => {
-            map.setPaintProperty(layerId, 'fill-opacity', baseOpacity as any)
-        })
-
-    } else {
-        map.setPaintProperty(layerId, 'fill-opacity', baseOpacity as any)
-    }
+    map.setPaintProperty(layerId, 'fill-opacity', baseOpacity as any)
 
     try {
         const bounds = new maplibregl.LngLatBounds();
@@ -426,4 +556,18 @@ export function drawHeatMapOneRow(
     } catch { /* no-op */ }
 
     return { minValue, maxValue }
+}
+
+// 十进制（字符串或 BigInt）→ h3 十六进制字符串（小写、无 0x）
+export function decimalToH3Hex(decimalIndex: string | bigint): string {
+    const big = typeof decimalIndex === 'bigint' ? decimalIndex : BigInt(decimalIndex)
+    const hex = big.toString(16).toLowerCase()
+    // H3 索引的惯用表示长度为 15 位，不足时左侧补 0
+    return hex.length < 15 ? hex.padStart(15, '0') : hex
+}
+
+// h3 十六进制字符串（无 0x）→ 十进制字符串
+export function h3HexToDecimal(hexIndex: string): string {
+    const normalized = hexIndex.startsWith('0x') ? hexIndex.slice(2) : hexIndex
+    return BigInt('0x' + normalized.toLowerCase()).toString(10)
 }

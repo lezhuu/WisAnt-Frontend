@@ -1,6 +1,7 @@
 'use client'
 
-import { AIMessage, AIStep, Chunk, CustomToolEndMessage, DrawHeatMapData, ExecuteStepMessage, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
+import { createChatMessageProcessor } from '@/app/lib/chat-processor'
+import { AIMessage, AIStep, Chunk, CustomChunk, DrawHeatMapData, HeatMapMessage, LineChartMessage, Message, MessageChunk, StartToolCallChunk, TitleTextMessage, UserMessage } from '@/app/lib/types'
 import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AIMessageChunk from './ai-message'
@@ -20,6 +21,12 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const abortControllerRef = useRef<AbortController | null>(null)
     const currentAIStepRef = useRef<AIStep>('start_plan')
+    const toolCallIndexRef = useRef<Map<string, number>>(new Map())
+
+    // 类型守卫
+    const isMessageChunk = (c: Chunk): c is MessageChunk => c.event === 'messages'
+    const isCustomChunk = (c: Chunk): c is CustomChunk => c.event === 'custom'
+    const isStartToolCallChunk = (c: Chunk): c is StartToolCallChunk => c.event === 'start_tool_call'
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -75,6 +82,8 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
             timestamp: new Date(),
         }
         setMessages((prev) => [...prev, assistantMessage])
+        // reset tool-call index map for this assistant message session
+        toolCallIndexRef.current = new Map()
 
         try {
             if (abortControllerRef.current) {
@@ -103,6 +112,71 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
             const reader = response.body.getReader()
             const decoder = new TextDecoder()
             let buffer = ''
+            const processor = createChatMessageProcessor()
+            // 注册工具
+            processor.addTool('draw_smoothed_line_chart', {
+                onStart: (ai, { id }, { toolCallIndexMap }) => {
+                    const parts = [...ai.content]
+                    const index = parts.length
+                    const added: LineChartMessage = { id, type: 'line_chart', x: [], y: [], x_label: '', y_label: '', state: 'pending' }
+                    toolCallIndexMap.set(id, index)
+                    return { ...ai, content: [...parts, added] }
+                },
+                onEnd: (ai, msg, { toolCallIndexMap }) => {
+                    const parts = [...ai.content]
+                    const mapped = toolCallIndexMap.get(msg.tool_call_id)
+                    let idx = typeof mapped === 'number' ? mapped : -1
+                    if (idx === -1) {
+                        idx = parts.findIndex((p) => p.type === 'line_chart' && (p as LineChartMessage).id === msg.tool_call_id)
+                        if (idx !== -1) toolCallIndexMap.set(msg.tool_call_id, idx)
+                    }
+                    if (idx === -1) return ai
+                    const oldChart = parts[idx] as LineChartMessage
+                    const updated: LineChartMessage = { ...oldChart, state: 'done', x: msg.data.x, y: msg.data.y, x_label: msg.data.x_label, y_label: msg.data.y_label }
+                    const newContent = [...parts]
+                    newContent[idx] = updated
+                    return { ...ai, content: newContent }
+                },
+            })
+            processor.addTool('draw_detail_heatmap', {
+                onStart: (ai, { id }, { toolCallIndexMap }) => {
+                    const parts = [...ai.content]
+                    const index = parts.length
+                    const added: HeatMapMessage = { id, type: 'heat_map', data: [], state: 'pending' }
+                    toolCallIndexMap.set(id, index)
+                    return { ...ai, content: [...parts, added] }
+                },
+                onEnd: (ai, msg, { toolCallIndexMap }) => {
+                    const parts = [...ai.content]
+                    const mapped = toolCallIndexMap.get(msg.tool_call_id)
+                    let idx = typeof mapped === 'number' ? mapped : -1
+                    if (idx === -1) {
+                        idx = parts.findIndex((p) => p.type === 'heat_map' && (p as HeatMapMessage).id === msg.tool_call_id)
+                        if (idx !== -1) toolCallIndexMap.set(msg.tool_call_id, idx)
+                    }
+                    if (idx === -1) return ai
+                    const oldChart = parts[idx] as HeatMapMessage
+                    const updated: HeatMapMessage = { ...oldChart, state: 'done', data: msg.data }
+                    const newContent = [...parts]
+                    newContent[idx] = updated
+                    return { ...ai, content: newContent }
+                },
+            })
+            // 注册 plan 相关自定义事件
+            processor.on('execute_step_start', (ai, chunk) => ({
+                ...ai,
+                content: [...ai.content, { type: 'title_text', title: chunk.message.task, state: 'pending', text: '' }],
+            }))
+            processor.on('execute_step_end', (ai, chunk) => {
+                const parts = [...ai.content]
+                const idx = parts.findIndex((p) => p.type === 'title_text' && p.title === chunk.message.task)
+                if (idx === -1) return ai
+                const updated = { ...(parts[idx] as TitleTextMessage), state: 'done' as const }
+                const newContent = [...parts]
+                newContent[idx] = updated
+                return { ...ai, content: newContent }
+            })
+            processor.on('plan_step_end', (ai) => ({ ...ai, content: [{ title: '计划生成完成，准备执行计划', state: 'done', type: 'title' }] }))
 
             const processChunk = (chunk_str: string) => {
                 try {
@@ -111,112 +185,9 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
                         return prev.map((msg) => {
                             if (msg.id !== assistantMessage.id) return msg
                             const aiMsg = msg as AIMessage
-                            const contentParts = [...aiMsg.content]
-                            if (chunk.event === 'messages' && chunk.node == 'agent') {
-                                const lastIndex = contentParts.length - 1
-                                if (lastIndex < 0) {
-                                    const newStreamPart = { type: 'stream' as const, content: chunk.message.content }
-                                    return { ...aiMsg, content: [newStreamPart] }
-                                }
-                                const lastPart = contentParts[lastIndex]
-                                if (lastPart.type != 'stream') {
-                                    const newStreamPart = { type: 'stream' as const, content: chunk.message.content }
-                                    return { ...aiMsg, content: [...contentParts, newStreamPart] }
-                                }
-                                const updatedStreamPart = { ...lastPart, content: lastPart.content + chunk.message.content }
-                                const newContent = [...contentParts]
-                                newContent[lastIndex] = updatedStreamPart
-                                return { ...aiMsg, content: newContent }
-                            }
 
-                            if (chunk.event === 'custom') {
-                                const contentParts = [...aiMsg.content]
-                                if (chunk.message.event === 'execute_step_start') {
-                                    return {
-                                        ...aiMsg,
-                                        content: [
-                                            ...contentParts,
-                                            {
-                                                type: 'title_text',
-                                                title: chunk.message.task,
-                                                state: 'pending',
-                                                text: '',
-                                            },
-                                        ],
-                                    }
-                                }
-                                if (chunk.message.event === 'execute_step_end') {
-                                    const titleTextPart = contentParts.find(
-                                        (part) => part.type === 'title_text' && part.title === (chunk.message as ExecuteStepMessage).task,
-                                    )
-                                    if (titleTextPart) {
-                                        ; (titleTextPart as TitleTextMessage).state = 'done'
-                                    }
-                                    return {
-                                        ...aiMsg,
-                                        content: [...contentParts],
-                                    }
-                                }
-
-                                if (chunk.message.event === 'tool_end') {
-                                    const toolEndMessage = chunk.message as CustomToolEndMessage
-                                    if (toolEndMessage.tool === 'draw_smoothed_line_chart') {
-                                        const _chart = contentParts.find(
-                                            (part) => part.type === 'line_chart' && part.id === toolEndMessage.tool_call_id,
-                                        )
-                                        if (_chart) {
-                                            const chart = _chart as LineChartMessage
-                                            chart.state = 'done'
-                                            chart.x = toolEndMessage.data.x
-                                            chart.y = toolEndMessage.data.y
-                                            chart.x_label = toolEndMessage.data.x_label
-                                            chart.y_label = toolEndMessage.data.y_label
-
-                                        }
-                                    }
-                                    if (toolEndMessage.tool === 'draw_detail_heatmap') {
-                                        const _chart = contentParts.find(
-                                            (part) => part.type === 'heat_map' && part.id === toolEndMessage.tool_call_id,
-                                        )
-                                        if (_chart) {
-                                            const chart = _chart as HeatMapMessage
-                                            chart.state = 'done'
-                                            chart.data = toolEndMessage.data
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (chunk.event === 'start_tool_call') {
-                                const charts: (LineChartMessage | HeatMapMessage)[] = []
-                                chunk.message.tool_call_chunks.forEach(({ name, id }) => {
-                                    if (name === 'draw_smoothed_line_chart') {
-                                        charts.push({
-                                            id,
-                                            type: 'line_chart',
-                                            x: [],
-                                            y: [],
-                                            x_label: "",
-                                            y_label: "",
-                                            state: 'pending',
-                                        })
-                                    }
-                                    if (name === "draw_detail_heatmap") {
-                                        charts.push({
-                                            id,
-                                            type: 'heat_map',
-                                            data: [],
-                                            state: 'pending',
-                                        })
-                                    }
-                                })
-                                return {
-                                    ...aiMsg,
-                                    content: [...contentParts, ...charts],
-                                }
-                            }
-
-                            return msg
+                            const processed = processor.process(aiMsg, chunk, toolCallIndexRef.current)
+                            return processed ?? msg
                         })
                     })
                 } catch (error) {
@@ -248,7 +219,7 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
             }
         } catch (error: any) {
             if (error.name === 'AbortError') {
-                setMessages((prev) => prev.filter((msg) => msg.id !== assistantMessage.id))
+                // setMessages((prev) => prev.filter((msg) => msg.id !== assistantMessage.id))
             } else {
                 setMessages((prev) =>
                     prev.map((msg) => (msg.id === assistantMessage.id ? { ...msg, text: `Error: ${error.message}` } : msg)),
@@ -282,7 +253,7 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
         : ''
 
     return (
-        <div className={`${wrapperPositionClass} ${wrapperSkinClass} z-20 rounded-2xl shadow-xl flex flex-col overflow-hidden text-white/90 [view-transition-name:chat-panel]`}>
+        <div className={`${wrapperPositionClass} ${wrapperSkinClass} z-20 rounded-2xl  flex flex-col overflow-hidden text-white/90 [view-transition-name:chat-panel]`}>
             {isDocked ? (
                 <>
                     <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
@@ -332,9 +303,9 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
                             {isLoading ? (
                                 <button
                                     onClick={stopGeneration}
-                                    disabled={isLoading || !inputText.trim()}
+                                    disabled={!isLoading}
                                     className="absolute right-3 bottom-3 h-5 w-5 p-1 rounded-full bg-sky-500 hover:bg-sky-400 text-foreground flex items-center justify-center disabled:opacity-50"
-                                    aria-label="发送"
+                                    aria-label="停止"
                                 >
                                     <Square />
                                 </button>
