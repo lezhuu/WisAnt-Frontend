@@ -147,6 +147,8 @@
 .custom-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  /* Avoid CLS caused by scrollbar appearing/disappearing */
+  scrollbar-gutter: stable both-edges;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -167,6 +169,14 @@
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: rgba(59, 130, 246, 0.6);
   /* blue-500 hover */
+}
+
+/* Fallback: environments without scrollbar-gutter support */
+@supports not (scrollbar-gutter: stable) {
+  .custom-scrollbar {
+    /* Always reserve vertical scrollbar space to avoid layout shift */
+    overflow-y: scroll;
+  }
 }
 
 /* View Transitions 动画时长/曲线，统一控制 chat 面板移动的丝滑过渡 */

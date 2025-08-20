@@ -425,13 +425,12 @@ export function zoomCenterShanghai(shanghai: any, map: maplibregl.Map): void {
 
 export function drawHeatMapOneRow(
     data: DrawHeatMapData[],
+    heat_data_column: string,
     year: number,
     month: number,
     map: maplibregl.Map,
     options?: { animate?: boolean; durationMs?: number; padForRightPanel?: { rightPanelVw?: number; rightMarginPx?: number; basePaddingPx?: number } }
 ): { minValue: number; maxValue: number } | null {
-    // 2) 聚合：按 geo_index 汇总 value（优先 sales_amount，其次 trade_count，再次 customer_count）
-
     const valueByH3 = new Map<string, DrawHeatMapData[]>();
     for (const r of data) {
         const h3 = r.geo_index;
@@ -439,38 +438,24 @@ export function drawHeatMapOneRow(
     }
     if (valueByH3.size === 0) return null;
 
+
     // 3) 生成 GeoJSON Feature 集合
     let minValue = Infinity;
     let maxValue = -Infinity;
     const features: any[] = [];
-    valueByH3.forEach((value, h3) => {
-        const sales_amount = value.reduce((acc, curr) => acc + curr.sales_amount, 0);
-        if (!Number.isFinite(sales_amount)) return;
-        if (sales_amount < minValue) minValue = sales_amount;
-        if (sales_amount > maxValue) maxValue = sales_amount;
+    valueByH3.forEach((values, h3) => {
+
+        const value = values.reduce((acc, curr) => acc + (curr[heat_data_column as keyof DrawHeatMapData] as number), 0);
+        if (!Number.isFinite(value)) return;
+        if (value < minValue) minValue = value;
+        if (value > maxValue) maxValue = value;
         const poly = cellsToMultiPolygon([h3], true)[0][0];
         features.push({
             type: 'Feature',
-            properties: { h3, value, year, month, sales_amount },
+            properties: { h3, value: values, year, month, [heat_data_column]: value },
             geometry: { type: 'Polygon', coordinates: [poly] },
         });
     });
-
-
-
-    // const s = "603698088959279103";
-    // const n = BigInt(s);
-    // const mask32 = BigInt("0xffffffff");
-    // const lower = Number(n & mask32);
-    // const upper = Number((n >> BigInt(32)) & mask32);
-    // console.log(JSON.stringify({ lower, upper }))
-    // const h3Hex = decimalToH3Hex('603698088959279103')
-    // const [lat, lng] = cellToLatLng([lower, upper])
-    // const h3 = latLngToCell(lat, lng, 6)
-    // const splitH3 = splitLongToH3Index(lower, upper)
-    // drawLatLonLinesAtH3Center(map, "863098207ffffff", { dash: [2, 2] })
-    // console.log(h3, lat, lng, lower, upper, splitH3)
-
 
     if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return null;
     if (minValue === maxValue) {
@@ -494,7 +479,7 @@ export function drawHeatMapOneRow(
     const mid1Val = minValue + (maxValue - minValue) / 3
     const mid2Val = minValue + (maxValue - minValue) * (2 / 3)
     const fillColorExpr = [
-        'interpolate', ['linear'], ['get', 'sales_amount'],
+        'interpolate', ['linear'], ['get', heat_data_column],
         minValue, '#92D050',
         mid1Val, '#FFFF00',
         mid2Val, '#FFC000',

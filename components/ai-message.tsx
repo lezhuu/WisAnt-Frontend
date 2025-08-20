@@ -10,7 +10,7 @@ import { ScrollArea, ScrollBar } from "./ui/scroll-area"
 interface AIMessageProps {
     message: AIMessage
     handleZoomShanghai: () => Promise<void>
-    drawHeatMap: (data: DrawHeatMapData[]) => Promise<void>
+    drawHeatMap: (data: DrawHeatMapData[], heat_data_column: string) => Promise<void>
 }
 
 export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMap }: AIMessageProps) {
@@ -84,7 +84,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMa
                                 <Accordion type="single" collapsible className="rounded-md border border-white/10 bg-black/5">
                                     {thinkBlocks.map((tb, i) => (
                                         <AccordionItem key={`thought-${i}`} value={`thought-${i}`}>
-                                            <AccordionTrigger className="px-3 text-background/80">
+                                            <AccordionTrigger className="px-3 text-background/80 hover:no-underline">
                                                 {thinkBlocks.length === 1 ? "思考过程" : `思考过程 ${i + 1}`}{tb.incomplete ? "（未完成）" : ""}
                                             </AccordionTrigger>
                                             <AccordionContent className="px-3">
@@ -108,21 +108,40 @@ export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMa
                 }
                 if (part.type === "title_text") {
                     const isDone = part.state === 'done'
+                    const textData = part.text
+                    const textLines = Array.isArray(textData) ? textData : (textData != null ? [textData] : [])
+                    const hasText = textLines.some(line => String(line).trim().length > 0)
                     return (
-                        <div
-                            key={index}
-                            className="group relative flex items-start gap-3 rounded-xl  p-3 "
-                        >
-                            <div className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ring-1 ${isDone ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-amber-500/10 ring-amber-500/30'}`}>
-                                {isDone ? (
-                                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                ) : (
-                                    <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />
-                                )}
-                            </div>
-                            <div className={`flex-1 leading-6 ${isDone ? 'text-background/95' : 'shiny-text'}`}>{part.title}</div>
-                            <div aria-hidden className="pointer-events-none absolute inset-0 -z-10  [box-shadow:inset_0_0_0_1px_rgba(44,198,255,0.15)]" />
-                            <div aria-hidden className="absolute left-0 top-0 h-full w-[2px] rounded-l-xl bg-sky-400/60" />
+                        <div key={index} className=" border border-white/10 bg-black/10">
+                            <Accordion type="single" collapsible>
+                                <AccordionItem value={`title-text-${index}`}>
+                                    <AccordionTrigger className="px-3 hover:no-underline" hideChevron={!hasText || !isDone} disabled={!hasText || !isDone}>
+                                        <div className="relative flex w-full items-center gap-3">
+                                            <div className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ring-1 ${isDone ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-amber-500/10 ring-amber-500/30'}`}>
+                                                {isDone ? (
+                                                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                                ) : (
+                                                    <Loader2 className="h-4 w-4 text-amber-400 animate-spin" />
+                                                )}
+                                            </div>
+                                            <div className={`flex-1 leading-6 ${isDone ? 'text-background/95' : 'shiny-text'}`}>{part.title}</div>
+                                        </div>
+                                    </AccordionTrigger>
+                                    {hasText && (
+                                        <AccordionContent className="px-3">
+                                            {textLines.length > 1 ? (
+                                                <ul className="my-1 ml-5 list-disc space-y-1 marker:text-background/50 text-[13px] leading-7 text-background/90">
+                                                    {textLines.map((line, i) => (
+                                                        <li key={i} className="whitespace-pre-wrap">{line}</li>
+                                                    ))}
+                                                </ul>
+                                            ) : (
+                                                <div className="text-[13px] leading-7 text-background/90 whitespace-pre-wrap">{textLines[0]}</div>
+                                            )}
+                                        </AccordionContent>
+                                    )}
+                                </AccordionItem>
+                            </Accordion>
                         </div>
                     )
                 }
@@ -158,7 +177,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMa
                 if (part.type === "heat_map" && part.state === "done") {
                     return (
                         <div key={index}>
-                            <HeatMapDataFetcher heatmap_data_id={part.data?.heatmap_data_id} drawHeatMap={drawHeatMap} />
+                            <HeatMapDataFetcher heatmap_data_id={part.data?.heatmap_data_id} heat_data_column={part.data?.heat_data_column} drawHeatMap={drawHeatMap} />
                         </div>
                     )
                 }
@@ -167,7 +186,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMa
     </div>
 }
 
-function HeatMapDataFetcher({ heatmap_data_id, drawHeatMap }: { heatmap_data_id?: string, drawHeatMap: (data: DrawHeatMapData[]) => Promise<void> }) {
+function HeatMapDataFetcher({ heatmap_data_id, heat_data_column, drawHeatMap }: { heatmap_data_id?: string, heat_data_column: string, drawHeatMap: (data: DrawHeatMapData[], heat_data_column: string) => Promise<void> }) {
     useEffect(() => {
         if (!heatmap_data_id) return
 
@@ -181,7 +200,7 @@ function HeatMapDataFetcher({ heatmap_data_id, drawHeatMap }: { heatmap_data_id?
                     })
                     const data = await res.json().catch(() => ({}))
                     if (!aborted) {
-                        drawHeatMap(data)
+                        drawHeatMap(data, heat_data_column)
                     }
                 } catch (e) {
                     if (!aborted) {

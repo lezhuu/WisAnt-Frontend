@@ -1,7 +1,7 @@
 'use client'
 
 import { createChatMessageProcessor } from '@/app/lib/chat-processor'
-import { AIMessage, AIStep, Chunk, CustomChunk, DrawHeatMapData, HeatMapMessage, LineChartMessage, Message, MessageChunk, StartToolCallChunk, TitleTextMessage, UserMessage } from '@/app/lib/types'
+import { AIMessage, AIStep, Chunk, DrawHeatMapData, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
 import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AIMessageChunk from './ai-message'
@@ -9,7 +9,7 @@ import AIMessageChunk from './ai-message'
 
 export interface ChatWidgetProps {
     handleZoomShanghai: () => Promise<void>
-    drawHeatMap: (data: DrawHeatMapData[]) => Promise<void>
+    drawHeatMap: (data: DrawHeatMapData[], heat_data_column: string) => Promise<void>
     onDocked?: () => void
 }
 
@@ -18,23 +18,36 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
     const [inputText, setInputText] = useState('总结过去一年智能业务部餐饮行业的销量')
     const [isLoading, setIsLoading] = useState(false)
     const [isDocked, setIsDocked] = useState(false)
+    const [isNearBottom, setIsNearBottom] = useState(true)
     const messagesEndRef = useRef<HTMLDivElement>(null)
+    const scrollContainerRef = useRef<HTMLDivElement>(null)
     const abortControllerRef = useRef<AbortController | null>(null)
     const currentAIStepRef = useRef<AIStep>('start_plan')
     const toolCallIndexRef = useRef<Map<string, number>>(new Map())
 
-    // 类型守卫
-    const isMessageChunk = (c: Chunk): c is MessageChunk => c.event === 'messages'
-    const isCustomChunk = (c: Chunk): c is CustomChunk => c.event === 'custom'
-    const isStartToolCallChunk = (c: Chunk): c is StartToolCallChunk => c.event === 'start_tool_call'
 
-    const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
+        // 优先使用容器滚动，避免多余的布局抖动
+        const el = scrollContainerRef.current
+        if (el) {
+            el.scrollTo({ top: el.scrollHeight, behavior })
+        } else {
+            messagesEndRef.current?.scrollIntoView({ behavior })
+        }
     }
 
     useEffect(() => {
-        scrollToBottom()
-    }, [messages])
+        if (isNearBottom) {
+            scrollToBottom('smooth')
+        }
+    }, [messages, isNearBottom])
+
+    const handleScroll = () => {
+        const el = scrollContainerRef.current
+        if (!el) return
+        const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+        setIsNearBottom(distanceToBottom < 80)
+    }
 
     const sendMessage = async () => {
         if (!inputText.trim() || isLoading) return
@@ -75,7 +88,8 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
                 {
                     title: '正在生成计划',
                     state: 'pending',
-                    type: 'title',
+                    type: 'title_text',
+                    text: '',
                 },
             ],
             isUser: false,
@@ -165,18 +179,21 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
             // 注册 plan 相关自定义事件
             processor.on('execute_step_start', (ai, chunk) => ({
                 ...ai,
-                content: [...ai.content, { type: 'title_text', title: chunk.message.task, state: 'pending', text: '' }],
+                content: [...ai.content, { type: 'title', title: chunk.message.task, state: 'pending' }],
             }))
             processor.on('execute_step_end', (ai, chunk) => {
                 const parts = [...ai.content]
-                const idx = parts.findIndex((p) => p.type === 'title_text' && p.title === chunk.message.task)
+                const idx = parts.findIndex((p) => p.type === 'title' && p.title === chunk.message.task)
                 if (idx === -1) return ai
                 const updated = { ...(parts[idx] as TitleTextMessage), state: 'done' as const }
                 const newContent = [...parts]
                 newContent[idx] = updated
                 return { ...ai, content: newContent }
             })
-            processor.on('plan_step_end', (ai) => ({ ...ai, content: [{ title: '计划生成完成，准备执行计划', state: 'done', type: 'title' }] }))
+            processor.on('plan_step_end', (ai, chunk) => {
+                const plan = chunk.message.plan
+                return { ...ai, content: [{ title: '计划生成完成，准备执行', state: 'done', type: 'title_text', text: plan }] }
+            })
 
             const processChunk = (chunk_str: string) => {
                 try {
@@ -256,7 +273,11 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
         <div className={`${wrapperPositionClass} ${wrapperSkinClass} z-20 rounded-2xl  flex flex-col overflow-hidden text-white/90 [view-transition-name:chat-panel]`}>
             {isDocked ? (
                 <>
-                    <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar">
+                    <div
+                        ref={scrollContainerRef}
+                        onScroll={handleScroll}
+                        className="flex-1 overflow-y-auto px-4 py-3 space-y-3 custom-scrollbar"
+                    >
                         {messages.length === 0 && (
                             <div className="text-center text-white/60 mt-12">
                                 <div className="text-5xl mb-3">💬</div>

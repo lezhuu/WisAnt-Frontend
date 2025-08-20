@@ -29,7 +29,7 @@ export interface TitleTextMessage {
     type: "title_text"
     title: string
     state: "done" | "pending" | "inqueue"
-    text: string
+    text: string | string[]
 }
 
 export interface LineChartMessage {

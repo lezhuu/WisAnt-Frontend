@@ -31,6 +31,7 @@ export default function ChinaMap() {
     const [timeline, setTimeline] = useState<{ year_month: string; rows: DrawHeatMapData[] }[]>([]);
     const [activeIndex, setActiveIndex] = useState<number>(-1);
     const [isChatDocked, setIsChatDocked] = useState<boolean>(false);
+    const [heat_data_column, setHeatDataColumn] = useState<string>('sales_amount');
     const [heatRange, setHeatRange] = useState<{ min: number; max: number } | null>(null);
 
     useEffect(() => {
@@ -128,7 +129,8 @@ export default function ChinaMap() {
         heatHoverBoundRef.current = true;
     };
 
-    const drawHeatMap = async (data: DrawHeatMapData[]): Promise<void> => {
+    const drawHeatMap = async (data: DrawHeatMapData[], heat_data_column: string): Promise<void> => {
+        setHeatDataColumn(heat_data_column);
         if (!mapInstRef.current) return;
         if (!Array.isArray(data) || data.length === 0) return;
         await handleZoomShanghai();
@@ -150,7 +152,7 @@ export default function ChinaMap() {
         setActiveIndex(lastIndex);
         const last = groups[lastIndex];
         const [year, month] = last.year_month.split('-').map(Number);
-        const range = drawHeatMapOneRow(last.rows, year, month, mapInstRef.current, { padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
+        const range = drawHeatMapOneRow(last.rows, heat_data_column, year, month, mapInstRef.current, { padForRightPanel: isChatDocked ? { rightPanelVw: 30, rightMarginPx: 16, basePaddingPx: 40 } : undefined });
         if (range) setHeatRange({ min: range.minValue, max: range.maxValue });
         // 确保 hover 可用（如果首次绑定时尚未有图层，这里再次确保）
         ensureHeatmapHoverBound(mapInstRef.current);
@@ -163,6 +165,7 @@ export default function ChinaMap() {
             const [year, month] = g.year_month.split('-').map(Number);
             const r = drawHeatMapOneRow(
                 g.rows,
+                heat_data_column,
                 year,
                 month,
                 mapInstRef.current,
