@@ -121,6 +121,14 @@
     @apply bg-background text-foreground;
   }
 
+  /* 防止页面级滚动与橡皮筋效果（Mac 触控板两指滚动导致整页被拉动） */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
 }
 
 /* shiny text for pending title */
@@ -149,6 +157,8 @@
   scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
   /* Avoid CLS caused by scrollbar appearing/disappearing */
   scrollbar-gutter: stable both-edges;
+  /* 阻止滚动连锁到页面，避免触发根节点橡皮筋 */
+  overscroll-behavior: contain;
 }
 
 .custom-scrollbar::-webkit-scrollbar {

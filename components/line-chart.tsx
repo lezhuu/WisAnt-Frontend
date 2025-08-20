@@ -1,5 +1,5 @@
 "use client"
-import { LineChartMessage } from "@/app/lib/types";
+import { LineChartMessage } from "@/lib/types";
 import { useEffect, useRef } from "react";
 import {
     Area,

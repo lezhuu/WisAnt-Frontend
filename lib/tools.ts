@@ -1,5 +1,5 @@
 'use client'
-import { cellsToMultiPolygon, cellToLatLng, polygonToCells } from 'h3-js'
+import { cellsToMultiPolygon, cellToLatLng } from 'h3-js'
 import maplibregl from 'maplibre-gl'
 import { DrawHeatMapData } from './types'
 
@@ -348,71 +348,6 @@ export function drawLatLonLinesAtH3Center(
     }
 }
 
-export async function addShanghaiH3(
-    map: maplibregl.Map,
-    resolution = 10,
-    cellColor?: (h3Index: string, index: number) => string
-): Promise<void> {
-    // 获取上海多边形（若未加载）
-    let shanghai: any
-    const src = map.getSource('shanghai') as maplibregl.GeoJSONSource | undefined
-    if (src && (src as any)._data) {
-        shanghai = (src as any)._data
-    } else {
-        shanghai = await fetch('/geo-data/310000_full.json').then(r => r.json())
-    }
-
-
-
-    // 生成 H3 cell 集合（输入需要经纬度为 [lat,lng]）
-    const polygonsLatLng: any[] = []
-    const pushRings = (rings: any[]) => {
-        const main = rings[0].map((p: number[]) => [p[1], p[0]])
-        const holes = rings.slice(1).map((ring: any[]) => ring.map(p => [p[1], p[0]]))
-        polygonsLatLng.push([main, ...holes])
-    }
-    if (shanghai.type === 'FeatureCollection') shanghai.features.forEach((f: any) => f.geometry.type === 'Polygon' ? pushRings(f.geometry.coordinates) : f.geometry.coordinates.forEach(pushRings))
-    else if (shanghai.type === 'Feature') shanghai.geometry.type === 'Polygon' ? pushRings(shanghai.geometry.coordinates) : shanghai.geometry.coordinates.forEach(pushRings)
-    else shanghai.type === 'Polygon' ? pushRings(shanghai.coordinates) : shanghai.coordinates.forEach(pushRings)
-
-    const cells = new Set<string>()
-    polygonsLatLng.forEach(poly => {
-        polygonToCells(poly, resolution).forEach((h: string) => cells.add(h))
-    })
-
-
-    // 为每个 H3 单元创建独立的 Polygon，支持自定义颜色
-    const features: any[] = []
-    Array.from(cells).forEach((h, i) => {
-        const poly = cellsToMultiPolygon([h], true)[0][0]
-        features.push({
-            type: 'Feature',
-            properties: { h3: h, color: cellColor ? cellColor(h, i) : '#1bd1ff' },
-            geometry: { type: 'Polygon', coordinates: [poly] },
-        })
-    })
-
-
-    const sourceId = `shanghai-h3-${resolution}`
-    if (map.getSource(sourceId)) {
-        (map.getSource(sourceId) as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features })
-    } else {
-        map.addSource(sourceId, { type: 'geojson', data: { type: 'FeatureCollection', features } })
-    }
-    const layerId = `shanghai-h3-fill-${resolution}`
-    if (!map.getLayer(layerId)) {
-        map.addLayer({
-            id: layerId,
-            type: 'fill',
-            source: sourceId,
-            paint: {
-                'fill-color': ['coalesce', ['get', 'color'], '#1bd1ff'],
-                'fill-opacity': 0.35,
-                'fill-outline-color': '#2be2ff'
-            }
-        }, map.getLayer('shanghai-border') ? 'shanghai-border' : undefined)
-    }
-}
 
 export function zoomCenterShanghai(shanghai: any, map: maplibregl.Map): void {
     const bounds = new maplibregl.LngLatBounds()
@@ -438,6 +373,9 @@ export function drawHeatMapOneRow(
     }
     if (valueByH3.size === 0) return null;
 
+    if (data[0][heat_data_column as keyof DrawHeatMapData] === undefined) {
+        heat_data_column = 'sales_amount'
+    }
 
     // 3) 生成 GeoJSON Feature 集合
     let minValue = Infinity;

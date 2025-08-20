@@ -6,9 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "gen:shanghai:h3": "node scripts/generate-shanghai-h3.mjs"
   },
   "dependencies": {
+    "@emotion/react": "^11.14.0",
     "@mapbox/mapbox-gl-draw": "^1.5.0",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-hover-card": "^1.1.15",
@@ -25,6 +27,7 @@
     "maplibre-gl-draw": "^1.6.9",
     "next": "15.4.6",
     "react": "19.1.0",
+    "react-awesome-reveal": "^4.3.1",
     "react-dom": "19.1.0",
     "react-markdown": "^10.1.0",
     "recharts": "^2.15.4",

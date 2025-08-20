@@ -1,4 +1,4 @@
-import { AIMessage, Chunk, CustomChunk, CustomPlanEndMessage, CustomToolEndMessage, ExecuteStepMessage, MessageChunk, StartToolCallChunk } from '@/app/lib/types'
+import { AIMessage, Chunk, CustomChunk, CustomPlanEndMessage, CustomToolEndMessage, ExecuteStepMessage, MessageChunk, StartToolCallChunk } from '@/lib/types'
 
 export const isMessageChunk = (c: { event: string }): c is MessageChunk => c.event === 'messages'
 export const isCustomChunk = (c: { event: string }): c is CustomChunk => c.event === 'custom'

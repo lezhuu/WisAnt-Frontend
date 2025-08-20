@@ -1,7 +1,7 @@
 'use client'
 
-import { createChatMessageProcessor } from '@/app/lib/chat-processor'
-import { AIMessage, AIStep, Chunk, DrawHeatMapData, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/app/lib/types'
+import { createChatMessageProcessor } from '@/lib/chat-processor'
+import { AIMessage, Chunk, DrawHeatMapData, HeatMapMessage, LineChartMessage, Message, TitleTextMessage, UserMessage } from '@/lib/types'
 import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AIMessageChunk from './ai-message'
@@ -22,9 +22,14 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const scrollContainerRef = useRef<HTMLDivElement>(null)
     const abortControllerRef = useRef<AbortController | null>(null)
-    const currentAIStepRef = useRef<AIStep>('start_plan')
     const toolCallIndexRef = useRef<Map<string, number>>(new Map())
 
+    const lastTextReadTimeRef = useRef<number>(0)
+    const textReadInterval = (() => {
+        const envValue = process.env.NEXT_PUBLIC_TEXT_READ_INTERVAL
+        const parsed = envValue ? Number(envValue) : NaN
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 50
+    })()
 
     const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
         // 优先使用容器滚动，避免多余的布局抖动
@@ -225,6 +230,13 @@ export default function ChatWidget({ handleZoomShanghai, drawHeatMap, onDocked }
                     for (const line of lines) {
                         const trimmed = line.trim()
                         if (!trimmed) continue
+                        const now = Date.now()
+                        const delta = now - lastTextReadTimeRef.current
+                        if (delta < textReadInterval) {
+                            // sleep
+                            await new Promise(resolve => setTimeout(resolve, textReadInterval - delta))
+                        }
+                        lastTextReadTimeRef.current = now
                         processChunk(trimmed)
                     }
                 }

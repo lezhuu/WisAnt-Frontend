@@ -15,6 +15,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Granula",
   description: "Granula",
+  icons: {
+    icon: [
+      { url: "/images/logo.png", type: "image/png" },
+    ],
+  },
 };
 
 export default function RootLayout({

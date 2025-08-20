@@ -1,4 +1,4 @@
-import { AIMessage, DrawHeatMapData } from "@/app/lib/types"
+import { AIMessage, DrawHeatMapData } from "@/lib/types"
 import { CheckCircle2, Loader2 } from "lucide-react"
 import { useEffect, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
@@ -102,6 +102,7 @@ export default function AIMessageChunk({ message, handleZoomShanghai, drawHeatMa
                                 >
                                     {mainText}
                                 </ReactMarkdown>
+
                             )}
                         </div>
                     )

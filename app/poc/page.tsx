@@ -1,15 +1,15 @@
 'use client'
-import { bindShanghaiHover, drawHeatMapOneRow, fitChinaToLeftArea, fitShanghaiToLeftArea, loadAndCenterShanghai, loadChina } from '@/app/lib/utils';
 import ChatWidget from '@/components/chat-widget';
 import Timeline from '@/components/timeline';
 import {
     HoverCard,
     HoverCardContent
 } from "@/components/ui/hover-card";
+import { bindShanghaiHover, drawHeatMapOneRow, fitChinaToLeftArea, fitShanghaiToLeftArea, loadAndCenterShanghai, loadChina } from '@/lib/tools';
 import maplibregl from 'maplibre-gl';
 import MapboxDraw from 'maplibre-gl-draw';
 import { useEffect, useRef, useState } from 'react';
-import { DrawHeatMapData } from '../lib/types';
+import { DrawHeatMapData } from '../../lib/types';
 
 export default function ChinaMap() {
     const mapRef = useRef<HTMLDivElement>(null);
